@@ -21,6 +21,7 @@ if (process.env.S3_PUBLIC_BASE_URL) {
 const nextConfig = {
   reactStrictMode: true,
   images: {
+    unoptimized: true,
     remotePatterns,
   },
   turbopack: {

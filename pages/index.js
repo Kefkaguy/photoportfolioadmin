@@ -2,17 +2,29 @@ import Head from "next/head"
 import { useEffect, useState } from "react"
 import {
   RiAddLine,
-  RiCloseLine,
-  RiDeleteBin6Line,
   RiArrowDownSLine,
   RiArrowUpSLine,
+  RiCalendarScheduleLine,
+  RiCameraLine,
+  RiCloseLine,
+  RiDeleteBin6Line,
   RiExternalLinkLine,
+  RiLinkM,
   RiLoader4Line,
   RiPriceTag3Line,
+  RiRefreshLine,
   RiSave3Line,
+  RiSendPlaneFill,
   RiStarFill,
   RiUploadCloud2Line,
 } from "react-icons/ri"
+
+import { StatusPill } from "@/components/ChannelBadge"
+import ConnectionsPanel from "@/components/ConnectionsPanel"
+import DistributionQueue from "@/components/DistributionQueue"
+import ExifStrip from "@/components/ExifStrip"
+import SendStudioModal from "@/components/SendStudioModal"
+import { extractImageMetadata } from "@/lib/exif"
 
 async function parseApiResponse(response) {
   const contentType = response.headers.get("content-type") || ""
@@ -42,13 +54,13 @@ function defaultImageForm() {
     description: "",
     aspectRatio: "4/5",
     file: null,
+    previewUrl: "",
     subcategoryId: "",
     tags: "",
+    camera: "",
+    exif: null,
+    analyzingExif: false,
   }
-}
-
-function defaultFeaturedForm() {
-  return defaultImageForm()
 }
 
 function defaultEditForm(image) {
@@ -59,6 +71,7 @@ function defaultEditForm(image) {
     aspectRatio: image.aspectRatio || "4/5",
     subcategoryId: image.subcategoryId || "",
     tags: Array.isArray(image.tags) ? image.tags.map((tag) => `#${tag}`).join(", ") : "",
+    camera: image.camera || image.exif?.cameraDisplay || "",
   }
 }
 
@@ -70,37 +83,20 @@ function getUploadTargetLabel(category, subcategory) {
   return category ? (subcategory ? `/${category.slug}/${subcategory.slug}` : `/${category.slug}`) : ""
 }
 
-async function getImageAspectRatio(file) {
-  const objectUrl = URL.createObjectURL(file)
-
-  try {
-    const ratio = await new Promise((resolve, reject) => {
-      const image = new window.Image()
-      image.onload = () => resolve(`${image.width}/${image.height}`)
-      image.onerror = reject
-      image.src = objectUrl
-    })
-
-    return ratio
-  } finally {
-    URL.revokeObjectURL(objectUrl)
-  }
-}
-
 function ConfirmModal({ action, busy, onCancel, onConfirm }) {
   if (!action) {
     return null
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-[28px] border border-stone-200 bg-white p-6 shadow-[0_30px_120px_rgba(28,25,23,0.2)]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[oklch(14%_0.01_60/0.5)] px-4 backdrop-blur-xs">
+      <div className="w-full max-w-md rounded-[24px] border border-[var(--color-rule)] bg-[var(--color-surface)] p-6 shadow-2xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-stone-400">
+            <p className="font-outlier text-xs uppercase tracking-[0.16em] text-[var(--color-muted)]">
               Confirm action
             </p>
-            <h2 className="mt-2 text-2xl font-semibold tracking-[-0.03em] text-stone-900">
+            <h2 className="font-display mt-1 text-2xl font-semibold text-[var(--color-ink)]">
               {action.title}
             </h2>
           </div>
@@ -108,20 +104,21 @@ function ConfirmModal({ action, busy, onCancel, onConfirm }) {
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="rounded-full border border-stone-200 p-2 text-stone-500 transition hover:border-stone-900 hover:text-stone-900 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label="Close confirmation dialog"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--color-rule)] text-[var(--color-ink-2)] hover:border-[var(--color-ink)] disabled:opacity-50"
           >
             <RiCloseLine size={16} />
           </button>
         </div>
 
-        <p className="text-sm leading-7 text-stone-500">{action.message}</p>
+        <p className="text-sm leading-7 text-[var(--color-neutral)]">{action.message}</p>
 
         <div className="mt-6 flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="rounded-full border border-stone-300 px-5 py-2.5 text-sm font-medium text-stone-700 transition hover:border-stone-900 hover:text-stone-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="min-h-[44px] rounded-full border border-[var(--color-rule-2)] px-5 py-2 text-sm font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)] disabled:opacity-50"
           >
             Cancel
           </button>
@@ -129,7 +126,7 @@ function ConfirmModal({ action, busy, onCancel, onConfirm }) {
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-full bg-red-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-red-300"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[oklch(50%_0.18_25)] px-5 py-2 text-sm font-medium text-[var(--color-accent-ink)] hover:bg-[oklch(44%_0.18_25)] disabled:opacity-50"
           >
             {busy ? <RiLoader4Line className="animate-spin" size={16} /> : null}
             Delete
@@ -142,22 +139,23 @@ function ConfirmModal({ action, busy, onCancel, onConfirm }) {
 
 function SubcategoryField({ item, onChange, onRemove, disabled }) {
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <input
         type="text"
         value={item.name}
         onChange={(event) => onChange(item.id, event.target.value)}
         placeholder="Subcategory name"
-        className="flex-1 rounded-full border border-stone-300 bg-white px-4 py-2.5 text-sm outline-none transition focus:border-stone-900"
+        className="min-h-[40px] flex-1 rounded-full border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-4 py-2 text-sm text-[var(--color-ink)]"
       />
-      <span className="rounded-full border border-stone-200 bg-stone-100 px-3 py-2 text-[11px] font-medium uppercase tracking-[0.18em] text-stone-500">
+      <span className="font-outlier rounded-full border border-[var(--color-rule)] bg-[var(--color-paper)] px-3 py-1.5 text-[11px] text-[var(--color-muted)]">
         /{item.slug || "slug"}
       </span>
       <button
         type="button"
         onClick={() => onRemove(item.id)}
         disabled={disabled}
-        className="rounded-full border border-red-200 p-2 text-red-600 transition hover:border-red-400 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+        aria-label={`Remove ${item.name || "subcategory"}`}
+        className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[oklch(75%_0.10_25)] text-[oklch(45%_0.15_25)] hover:bg-[oklch(95%_0.03_25)] disabled:opacity-50"
       >
         <RiDeleteBin6Line size={15} />
       </button>
@@ -173,111 +171,136 @@ function ImageCard({
   onChange,
   onSave,
   onDelete,
+  onSend,
   badge,
   action,
 }) {
   return (
-    <article className="overflow-hidden rounded-[24px] border border-stone-200 bg-stone-50">
-      <div className="relative bg-stone-200" style={{ aspectRatio: image.aspectRatio || "4/5" }}>
+    <article className="flex flex-col overflow-hidden rounded-[20px] border border-[var(--color-rule)] bg-[var(--color-paper)]">
+      <div className="relative bg-[var(--color-paper-3)]" style={{ aspectRatio: image.aspectRatio || "4/5" }}>
         <img src={image.src} alt={image.alt} className="h-full w-full object-cover" />
-        {badge ? (
-          <div className="absolute left-3 top-3 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium uppercase tracking-[0.14em] text-white backdrop-blur">
-            {badge}
-          </div>
-        ) : null}
+        <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
+          {badge ? (
+            <span className="rounded-full bg-[oklch(15%_0.01_60/0.78)] px-3 py-1 text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--color-paper)] backdrop-blur-xs">
+              {badge}
+            </span>
+          ) : null}
+          {image.status === "scheduled" ? <StatusPill status="scheduled" /> : null}
+        </div>
         {action ? <div className="absolute right-3 top-3">{action}</div> : null}
       </div>
 
-      <div className="space-y-3 p-4">
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <ExifStrip camera={image.camera} exif={image.exif} compact />
+
+        {image.status === "scheduled" && image.publishAt ? (
+          <p className="font-outlier text-[11px] text-[oklch(38%_0.11_55)]">
+            Scheduled live: {new Date(image.publishAt).toLocaleString()}
+          </p>
+        ) : null}
+
         <input
           type="text"
           value={form.title}
           onChange={(event) => onChange(image.id, "title", event.target.value)}
           placeholder="Image title"
-          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
+          className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2 text-sm text-[var(--color-ink)]"
         />
         <input
           type="text"
           value={form.alt}
           onChange={(event) => onChange(image.id, "alt", event.target.value)}
           placeholder="Alt text"
-          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
+          className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2 text-sm text-[var(--color-ink)]"
         />
         <textarea
           value={form.description}
           onChange={(event) => onChange(image.id, "description", event.target.value)}
           placeholder="Description"
-          rows={3}
-          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
+          rows={2}
+          className="w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2.5 text-sm text-[var(--color-ink)]"
         />
-        <select
-          value={form.subcategoryId}
-          onChange={(event) => onChange(image.id, "subcategoryId", event.target.value)}
-          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-        >
-          <option value="">No subcategory</option>
-          {subcategories.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
+
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input
+            type="text"
+            value={form.camera}
+            onChange={(event) => onChange(image.id, "camera", event.target.value)}
+            placeholder="Camera (e.g. Sony α7R V)"
+            className="min-h-[40px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3 py-2 text-xs text-[var(--color-ink)]"
+          />
+          <input
+            type="text"
+            value={form.aspectRatio}
+            onChange={(event) => onChange(image.id, "aspectRatio", event.target.value)}
+            placeholder="Aspect ratio"
+            className="min-h-[40px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3 py-2 text-xs text-[var(--color-ink)]"
+          />
+        </div>
+
+        {subcategories.length > 0 ? (
+          <select
+            value={form.subcategoryId}
+            onChange={(event) => onChange(image.id, "subcategoryId", event.target.value)}
+            className="min-h-[40px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-ink)]"
+          >
+            <option value="">No subcategory</option>
+            {subcategories.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
+
         <input
           type="text"
           value={form.tags}
           onChange={(event) => onChange(image.id, "tags", event.target.value)}
-          placeholder="Tags, e.g. #Food, #Bread"
-          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-        />
-        <input
-          type="text"
-          value={form.aspectRatio}
-          onChange={(event) => onChange(image.id, "aspectRatio", event.target.value)}
-          placeholder="Aspect ratio"
-          className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
+          placeholder="Tags, e.g. #Portrait, #Editorial"
+          className="min-h-[40px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2 text-xs text-[var(--color-ink)]"
         />
 
-        {Array.isArray(image.tags) && image.tags.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
-            {image.tags.map((tag) => (
-              <span
-                key={tag}
-                className="rounded-full border border-stone-200 bg-white px-3 py-1 text-[11px] font-medium uppercase tracking-[0.16em] text-stone-500"
-              >
-                #{tag}
-              </span>
-            ))}
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-rule)] pt-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSend(image)}
+              disabled={busy}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-4 py-1.5 text-xs font-medium text-[var(--color-accent-ink)] transition-colors duration-150 hover:opacity-90 disabled:opacity-50"
+            >
+              <RiSendPlaneFill size={13} />
+              Send
+            </button>
+            <a
+              href={image.src}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open ${image.title} source`}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-rule-2)] bg-[var(--color-surface)] text-[var(--color-ink-2)] hover:border-[var(--color-ink)]"
+            >
+              <RiExternalLinkLine size={14} />
+            </a>
           </div>
-        ) : null}
 
-        <div className="flex items-center justify-between gap-2">
-          <a
-            href={image.src}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium uppercase tracking-[0.18em] text-stone-500 hover:text-stone-900"
-          >
-            Open
-            <RiExternalLinkLine size={14} />
-          </a>
-          <div className="flex gap-2">
+          <div className="flex gap-1.5">
             <button
               type="button"
               onClick={() => onSave(image.id)}
               disabled={busy}
-              className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:bg-stone-400"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--color-ink)] px-3.5 py-1.5 text-xs font-medium text-[var(--color-paper)] hover:opacity-90 disabled:opacity-50"
             >
-              <RiSave3Line size={15} />
+              <RiSave3Line size={14} />
               Save
             </button>
             <button
               type="button"
               onClick={() => onDelete(image.id)}
               disabled={busy}
-              className="inline-flex items-center gap-1 rounded-full border border-red-200 px-4 py-2.5 text-sm font-medium text-red-600 transition hover:border-red-400 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label={`Delete ${image.title}`}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[oklch(75%_0.10_25)] text-[oklch(45%_0.15_25)] hover:bg-[oklch(95%_0.03_25)] disabled:opacity-50"
             >
-              <RiDeleteBin6Line size={15} />
-              Delete
+              <RiDeleteBin6Line size={14} />
             </button>
           </div>
         </div>
@@ -286,17 +309,174 @@ function ImageCard({
   )
 }
 
+function UploadDropForm({
+  form,
+  onFieldChange,
+  onFileSelect,
+  onSubmit,
+  busy,
+  headerSlot,
+  destinationSlot,
+  submitLabel = "Save to Portfolio",
+  submitAndSendLabel = "Upload & Send to 6 Places",
+}) {
+  return (
+    <form
+      onSubmit={(event) => onSubmit(event, false)}
+      className="rounded-[20px] border border-[var(--color-rule)] bg-[var(--color-paper)] p-5"
+    >
+      {headerSlot}
+
+      <div className="space-y-3.5">
+        {destinationSlot}
+
+        <label className="block cursor-pointer rounded-2xl border border-dashed border-[var(--color-rule-2)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-neutral)] transition-colors hover:border-[var(--color-ink)]">
+          <span className="mb-2 flex items-center justify-between font-medium text-[var(--color-ink)]">
+            <span>{form.file ? form.file.name : "Choose photograph file"}</span>
+            <RiUploadCloud2Line size={18} className="text-[var(--color-accent)]" />
+          </span>
+          <input
+            required
+            type="file"
+            accept="image/*"
+            onChange={(event) => onFileSelect(event.target.files?.[0] || null)}
+            className="block w-full text-xs text-[var(--color-muted)]"
+            disabled={busy}
+          />
+        </label>
+
+        {form.previewUrl ? (
+          <div className="overflow-hidden rounded-xl border border-[var(--color-rule)] bg-[var(--color-surface)] p-2">
+            <img
+              src={form.previewUrl}
+              alt="Selected upload preview"
+              className="max-h-52 w-full rounded-lg object-contain"
+            />
+          </div>
+        ) : null}
+
+        {form.analyzingExif ? (
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 py-2 text-xs text-[var(--color-muted)]">
+            <RiLoader4Line className="animate-spin" size={14} />
+            Reading camera &amp; lens EXIF metadata…
+          </div>
+        ) : form.file ? (
+          <ExifStrip camera={form.camera} exif={form.exif} />
+        ) : null}
+
+        <label className="block space-y-1">
+          <span className="text-xs font-medium text-[var(--color-ink-2)]">Title</span>
+          <input
+            required
+            type="text"
+            value={form.title}
+            onChange={(event) => onFieldChange("title", event.target.value)}
+            placeholder="Frame title"
+            className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2 text-sm text-[var(--color-ink)]"
+          />
+        </label>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-ink-2)]">
+              <RiCameraLine size={13} />
+              Camera Body
+            </span>
+            <input
+              type="text"
+              value={form.camera}
+              onChange={(event) => onFieldChange("camera", event.target.value)}
+              placeholder="Auto-detected from EXIF"
+              className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-ink)]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-[var(--color-ink-2)]">Aspect Ratio</span>
+            <input
+              type="text"
+              value={form.aspectRatio}
+              onChange={(event) => onFieldChange("aspectRatio", event.target.value)}
+              placeholder="e.g. 4/5 or 3/2"
+              className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-ink)]"
+            />
+          </label>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-medium text-[var(--color-ink-2)]">Description</span>
+          <textarea
+            value={form.description}
+            onChange={(event) => onFieldChange("description", event.target.value)}
+            placeholder="Story, lighting notes, or caption"
+            rows={3}
+            className="w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2.5 text-sm text-[var(--color-ink)]"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-ink-2)]">
+            <RiPriceTag3Line size={13} />
+            Tags / Keywords
+          </span>
+          <input
+            type="text"
+            value={form.tags}
+            onChange={(event) => onFieldChange("tags", event.target.value)}
+            placeholder="portrait, editorial, studio, California"
+            className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2 text-sm text-[var(--color-ink)]"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-medium text-[var(--color-ink-2)]">Alt Text</span>
+          <input
+            type="text"
+            value={form.alt}
+            onChange={(event) => onFieldChange("alt", event.target.value)}
+            placeholder="Accessibility description (defaults to title)"
+            className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-3.5 py-2 text-sm text-[var(--color-ink)]"
+          />
+        </label>
+
+        <div className="space-y-2 pt-1">
+          <button
+            type="button"
+            disabled={busy || form.analyzingExif}
+            onClick={(event) => onSubmit(event, true)}
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full bg-[var(--color-accent)] px-4 py-2.5 text-sm font-medium text-[var(--color-accent-ink)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {busy ? <RiLoader4Line className="animate-spin" size={16} /> : <RiSendPlaneFill size={15} />}
+            <span>{submitAndSendLabel}</span>
+          </button>
+
+          <button
+            type="submit"
+            disabled={busy || form.analyzingExif}
+            className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <RiAddLine size={15} />
+            <span>{submitLabel}</span>
+          </button>
+        </div>
+      </div>
+    </form>
+  )
+}
+
 function CategoryEditor({
   category,
   imageForm,
   imageEditForms,
   onImageFormChange,
+  onFileSelect,
   onImageEditFormChange,
   onCategorySave,
   onCategoryDelete,
   onImageCreate,
   onImageSave,
   onImageDelete,
+  onSendImage,
   busy,
 }) {
   const [draftName, setDraftName] = useState(category.category)
@@ -307,6 +487,8 @@ function CategoryEditor({
   const [draftSubcategories, setDraftSubcategories] = useState(category.subcategories || [])
   const [newSubcategory, setNewSubcategory] = useState("")
   const [collapsed, setCollapsed] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+
   const selectedSubcategory =
     category.subcategories.find((item) => item.id === imageForm.subcategoryId) || null
   const uploadTargetLabel = getUploadTargetLabel(category, selectedSubcategory)
@@ -347,12 +529,10 @@ function CategoryEditor({
     if (!name) {
       return
     }
-
     const slug = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
-
     setDraftSubcategories((current) => [
       ...current,
       {
@@ -365,46 +545,161 @@ function CategoryEditor({
   }
 
   return (
-    <section className="rounded-[28px] border border-stone-200 bg-white/90 p-6 shadow-[0_24px_80px_rgba(28,25,23,0.08)]">
-      <div className={`flex flex-col gap-4 ${collapsed ? "" : "border-b border-stone-200 pb-5"}`}>
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <section className="rounded-[24px] border border-[var(--color-rule)] bg-[var(--color-surface)] p-6 shadow-[0_8px_30px_oklch(20%_0.01_60/0.04)]">
+      <div className={`flex flex-col gap-4 ${collapsed ? "" : "border-b border-[var(--color-rule)] pb-5"}`}>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-stone-400">
-              Category
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <p className="text-sm text-stone-500">
-                {category.items.length} image{category.items.length === 1 ? "" : "s"}
-              </p>
-              <button
-                type="button"
-                onClick={() => setCollapsed((current) => !current)}
-                className="inline-flex items-center gap-1 rounded-full border border-stone-300 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-stone-600 transition hover:border-stone-900 hover:text-stone-900"
-              >
-                {collapsed ? <RiArrowDownSLine size={16} /> : <RiArrowUpSLine size={16} />}
-                {collapsed ? "Expand" : "Collapse"}
-              </button>
+            <div className="flex flex-wrap items-baseline gap-3">
+              <h2 className="font-display text-3xl font-semibold text-[var(--color-ink)]">
+                {category.category}
+              </h2>
+              <span className="font-outlier text-xs text-[var(--color-muted)]">
+                /{category.slug} · {category.items.length} frame{category.items.length === 1 ? "" : "s"}
+              </span>
             </div>
-            <p className="mt-1 font-mono text-[11px] text-stone-400">/{category.slug}</p>
+            {category.description ? (
+              <p className="mt-1 max-w-2xl text-sm text-[var(--color-neutral)]">{category.description}</p>
+            ) : null}
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <div className="flex min-w-[280px] flex-col gap-3">
-              <input
-                value={draftName}
-                onChange={(event) => setDraftName(event.target.value)}
-                className="rounded-full border border-stone-300 bg-stone-50 px-4 py-2.5 text-sm text-stone-900 outline-none transition focus:border-stone-900"
-                placeholder="Category name"
-              />
-              <textarea
-                value={draftDescription}
-                onChange={(event) => setDraftDescription(event.target.value)}
-                rows={3}
-                className="rounded-2xl border border-stone-300 bg-stone-50 px-4 py-3 text-sm text-stone-900 outline-none transition focus:border-stone-900"
-                placeholder='Category description, e.g. "This thing is cool because..."'
-              />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSettings((current) => !current)}
+              className="min-h-[40px] rounded-full border border-[var(--color-rule-2)] bg-[var(--color-paper)] px-4 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
+            >
+              {showSettings ? "Hide Category Settings" : "Edit Category & Subcategories"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCollapsed((current) => !current)}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-[var(--color-rule-2)] bg-[var(--color-paper)] px-4 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
+            >
+              {collapsed ? <RiArrowDownSLine size={16} /> : <RiArrowUpSLine size={16} />}
+              {collapsed ? "Expand" : "Collapse"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onCategoryDelete(category.id, category.category)}
+              disabled={busy}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[oklch(75%_0.10_25)] px-4 py-1.5 text-xs font-medium text-[oklch(45%_0.15_25)] hover:bg-[oklch(95%_0.03_25)] disabled:opacity-50"
+            >
+              <RiDeleteBin6Line size={14} />
+              Delete
+            </button>
+          </div>
+        </div>
+
+        {!collapsed && showSettings ? (
+          <div className="space-y-4 rounded-[20px] border border-[var(--color-rule)] bg-[var(--color-paper)] p-5">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="space-y-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-[var(--color-ink-2)]">Category Name</span>
+                  <input
+                    value={draftName}
+                    onChange={(event) => setDraftName(event.target.value)}
+                    className="min-h-[42px] w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-4 text-sm"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-[var(--color-ink-2)]">Series Description</span>
+                  <textarea
+                    value={draftDescription}
+                    onChange={(event) => setDraftDescription(event.target.value)}
+                    rows={3}
+                    className="w-full rounded-xl border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-4 py-2.5 text-sm"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-col gap-4 rounded-xl border border-[var(--color-rule)] bg-[var(--color-surface)] p-4 sm:flex-row sm:items-center">
+                <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)]">
+                  {draftIconSrc ? (
+                    <img src={draftIconSrc} alt={`${category.category} cover`} className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[11px] uppercase tracking-[0.12em] text-[var(--color-muted)]">
+                      No cover
+                    </div>
+                  )}
+                </div>
+                <div className="flex-1 space-y-2">
+                  <p className="text-xs font-semibold text-[var(--color-ink)]">
+                    Homepage Series Cover Image
+                  </p>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] || null
+                      setDraftIconFile(file)
+                      if (file) {
+                        setDraftIconSrc(URL.createObjectURL(file))
+                      }
+                    }}
+                    className="block w-full text-xs text-[var(--color-muted)]"
+                  />
+                  {draftIconSrc ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftIconSrc("")
+                        setDraftIconS3Key("")
+                        setDraftIconFile(null)
+                      }}
+                      className="text-xs text-[oklch(45%_0.15_25)] hover:underline"
+                    >
+                      Remove cover image
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </div>
-            <div className="flex gap-2">
+
+            <div className="space-y-2 border-t border-[var(--color-rule)] pt-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--color-muted)]">
+                  Subcategories ({draftSubcategories.length})
+                </h3>
+              </div>
+              <div className="space-y-2">
+                {draftSubcategories.map((item) => (
+                  <div key={item.id} className="space-y-1">
+                    <SubcategoryField
+                      item={item}
+                      onChange={updateSubcategory}
+                      onRemove={removeSubcategory}
+                      disabled={busy}
+                    />
+                    <p className="font-outlier pl-2 text-[11px] text-[var(--color-muted)]">
+                      {getSubcategoryImageCount(category, item.id)} frame
+                      {getSubcategoryImageCount(category, item.id) === 1 ? "" : "s"}
+                    </p>
+                  </div>
+                ))}
+
+                <div className="flex gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newSubcategory}
+                    onChange={(event) => setNewSubcategory(event.target.value)}
+                    placeholder="Add subcategory, e.g. Editorial Studio"
+                    className="min-h-[40px] flex-1 rounded-full border border-dashed border-[var(--color-rule-2)] bg-[var(--color-surface)] px-4 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={addSubcategory}
+                    disabled={busy}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--color-rule-2)] bg-[var(--color-surface)] px-4 text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
+                  >
+                    <RiAddLine size={14} />
+                    Add
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2">
               <button
                 type="button"
                 onClick={() =>
@@ -419,288 +714,95 @@ function CategoryEditor({
                   })
                 }
                 disabled={busy}
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:bg-stone-400"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[var(--color-ink)] px-5 py-2 text-sm font-medium text-[var(--color-paper)] hover:bg-[var(--color-accent)] disabled:opacity-50"
               >
-                <RiSave3Line size={16} />
-                Save
-              </button>
-              <button
-                type="button"
-                onClick={() => onCategoryDelete(category.id, category.category)}
-                disabled={busy}
-                className="inline-flex items-center justify-center gap-2 rounded-full border border-red-200 px-4 py-2.5 text-sm font-medium text-red-600 transition hover:border-red-400 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <RiDeleteBin6Line size={16} />
-                Delete
+                <RiSave3Line size={15} />
+                Save Category Changes
               </button>
             </div>
           </div>
-        </div>
-
-        {!collapsed ? (
-        <div className="rounded-[24px] border border-stone-200 bg-stone-50 p-4">
-          <div className="mb-4 rounded-[22px] border border-stone-200 bg-white p-4">
-            <div className="flex flex-col gap-4 md:flex-row md:items-start">
-              <div className="h-24 w-24 overflow-hidden rounded-3xl border border-stone-200 bg-stone-100">
-                {draftIconSrc ? (
-                  <img src={draftIconSrc} alt={`${category.category} icon`} className="h-full w-full object-cover" />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-[11px] uppercase tracking-[0.18em] text-stone-400">
-                    No icon
-                  </div>
-                )}
-              </div>
-              <div className="flex-1 space-y-3">
-                <div>
-                  <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-stone-700">
-                    Category card image
-                  </h3>
-                  <p className="mt-1 text-sm text-stone-500">
-                    This image appears on the frontend card for {category.category}.
-                  </p>
-                </div>
-                <label className="block rounded-2xl border border-dashed border-stone-300 bg-stone-50 px-4 py-4 text-sm text-stone-500">
-                  <span className="mb-2 block font-medium text-stone-700">Choose icon image</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0] || null
-                      setDraftIconFile(file)
-                      if (file) {
-                        setDraftIconSrc(URL.createObjectURL(file))
-                      }
-                    }}
-                    className="block w-full text-sm text-stone-500"
-                  />
-                </label>
-                {draftIconSrc ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftIconSrc("")
-                      setDraftIconS3Key("")
-                      setDraftIconFile(null)
-                    }}
-                    disabled={busy}
-                    className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 transition hover:border-stone-900 hover:text-stone-900 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Remove icon
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          </div>
-
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-stone-700">
-                Subcategories
-              </h3>
-              <p className="mt-1 text-sm text-stone-500">
-                Add child sections inside {category.category}.
-              </p>
-            </div>
-            <span className="rounded-full border border-stone-200 bg-white px-3 py-1 text-[11px] font-medium uppercase tracking-[0.18em] text-stone-500">
-              {draftSubcategories.length} total
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {draftSubcategories.map((item) => (
-              <div key={item.id} className="space-y-2 rounded-2xl border border-stone-200 bg-white p-3">
-                <SubcategoryField
-                  item={item}
-                  onChange={updateSubcategory}
-                  onRemove={removeSubcategory}
-                  disabled={busy}
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2 pl-1">
-                  <p className="text-[11px] uppercase tracking-[0.16em] text-stone-400">
-                    /{category.slug}/{item.slug} · {getSubcategoryImageCount(category, item.id)} image
-                    {getSubcategoryImageCount(category, item.id) === 1 ? "" : "s"}
-                  </p>
-                </div>
-              </div>
-            ))}
-
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={newSubcategory}
-                onChange={(event) => setNewSubcategory(event.target.value)}
-                placeholder="Add subcategory, e.g. Raf'n'Roll"
-                className="flex-1 rounded-full border border-dashed border-stone-300 bg-white px-4 py-2.5 text-sm outline-none transition focus:border-stone-900"
-              />
-              <button
-                type="button"
-                onClick={addSubcategory}
-                disabled={busy}
-                className="inline-flex items-center gap-2 rounded-full border border-stone-300 px-4 py-2.5 text-sm font-medium text-stone-700 transition hover:border-stone-900 hover:text-stone-900 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <RiAddLine size={15} />
-                Add
-              </button>
-            </div>
-          </div>
-        </div>
         ) : null}
       </div>
 
       {!collapsed ? (
-      <div className="mt-6 grid gap-6 lg:grid-cols-[340px_1fr]">
-        <form
-          onSubmit={(event) => onImageCreate(event, category.id)}
-          className="rounded-[24px] border border-stone-200 bg-stone-50 p-5"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-stone-900">Add image</h3>
-              <p className="text-sm text-stone-500">
-                Upload regular gallery images for this category or one of its subcategories.
-              </p>
-            </div>
-            <RiUploadCloud2Line className="text-stone-400" size={22} />
-          </div>
-
-          <div className="space-y-3">
-            <div className="rounded-[22px] border border-stone-200 bg-white p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-stone-400">
-                Upload destination
-              </p>
-              <p className="mt-2 text-sm text-stone-500">
-                Choose whether this image belongs to the main category page or one specific subcategory page.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onImageFormChange(category.id, "subcategoryId", "")}
-                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${
-                    !imageForm.subcategoryId
-                      ? "bg-stone-900 text-white"
-                      : "border border-stone-300 text-stone-600 hover:border-stone-900 hover:text-stone-900"
-                  }`}
-                >
-                  Main category
-                </button>
-                {category.subcategories.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onImageFormChange(category.id, "subcategoryId", item.id)}
-                    className={`rounded-full px-4 py-2 text-sm font-medium transition ${
-                      imageForm.subcategoryId === item.id
-                        ? "bg-stone-900 text-white"
-                        : "border border-stone-300 text-stone-600 hover:border-stone-900 hover:text-stone-900"
-                    }`}
-                  >
-                    {item.name}
-                  </button>
-                ))}
+        <div className="mt-6 grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+          <UploadDropForm
+            form={imageForm}
+            busy={busy}
+            onFieldChange={(field, value) => onImageFormChange(category.id, field, value)}
+            onFileSelect={(file) => onFileSelect(category.id, file)}
+            onSubmit={(event, openSend) => onImageCreate(event, category.id, openSend)}
+            headerSlot={
+              <div className="mb-4">
+                <h3 className="font-display text-2xl font-semibold text-[var(--color-ink)]">
+                  Submit Photograph
+                </h3>
+                <p className="text-xs text-[var(--color-muted)]">
+                  Auto-detects camera EXIF &amp; sends to {uploadTargetLabel} or all 6 channels.
+                </p>
               </div>
-              <div className="mt-3 rounded-2xl bg-stone-50 px-4 py-3 text-sm text-stone-600">
-                This image will be added to <span className="font-medium text-stone-900">{uploadTargetLabel}</span>
+            }
+            destinationSlot={
+              <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-surface)] p-3">
+                <p className="font-outlier text-[11px] uppercase tracking-[0.14em] text-[var(--color-muted)]">
+                  Target Route: {uploadTargetLabel}
+                </p>
+                {category.subcategories.length > 0 ? (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onImageFormChange(category.id, "subcategoryId", "")}
+                      className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                        !imageForm.subcategoryId
+                          ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                          : "border border-[var(--color-rule)] bg-[var(--color-paper)] text-[var(--color-ink-2)]"
+                      }`}
+                    >
+                      Main category
+                    </button>
+                    {category.subcategories.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onImageFormChange(category.id, "subcategoryId", item.id)}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                          imageForm.subcategoryId === item.id
+                            ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                            : "border border-[var(--color-rule)] bg-[var(--color-paper)] text-[var(--color-ink-2)]"
+                        }`}
+                      >
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
-            </div>
-            <input
-              required
-              type="text"
-              value={imageForm.title}
-              onChange={(event) => onImageFormChange(category.id, "title", event.target.value)}
-              placeholder="Image title"
-              className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-            />
-            <input
-              type="text"
-              value={imageForm.alt}
-              onChange={(event) => onImageFormChange(category.id, "alt", event.target.value)}
-              placeholder="Alt text"
-              className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-            />
-            <textarea
-              value={imageForm.description}
-              onChange={(event) =>
-                onImageFormChange(category.id, "description", event.target.value)
-              }
-              placeholder="Description"
-              rows={4}
-              className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-            />
-            <input
-              type="text"
-              value={uploadTargetLabel}
-              readOnly
-              className="w-full rounded-2xl border border-stone-200 bg-stone-100 px-4 py-3 text-sm text-stone-600 outline-none"
-            />
-            <label className="block">
-              <span className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-stone-400">
-                <RiPriceTag3Line size={14} />
-                Tags
-              </span>
-              <input
-                type="text"
-                value={imageForm.tags}
-                onChange={(event) => onImageFormChange(category.id, "tags", event.target.value)}
-                placeholder="Tags, e.g. #Food, #Bread"
-                className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
+            }
+          />
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+            {category.items.map((image) => (
+              <ImageCard
+                key={image.id}
+                image={image}
+                form={imageEditForms[image.id] || defaultEditForm(image)}
+                subcategories={category.subcategories}
+                busy={busy}
+                onChange={onImageEditFormChange}
+                onSave={onImageSave}
+                onDelete={onImageDelete}
+                onSend={onSendImage}
+                badge={image.featured ? "Featured" : null}
               />
-            </label>
-            <input
-              type="text"
-              value={imageForm.aspectRatio}
-              onChange={(event) =>
-                onImageFormChange(category.id, "aspectRatio", event.target.value)
-              }
-              placeholder="Aspect ratio (e.g. 4/5)"
-              className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-            />
-            <label className="block rounded-2xl border border-dashed border-stone-300 bg-white px-4 py-4 text-sm text-stone-500">
-              <span className="mb-2 block font-medium text-stone-700">
-                Choose file
-              </span>
-              <input
-                required
-                type="file"
-                accept="image/*"
-                onChange={(event) =>
-                  onImageFormChange(category.id, "file", event.target.files?.[0] || null)
-                }
-                className="block w-full text-sm text-stone-500"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-3 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:bg-stone-400"
-            >
-              {busy ? <RiLoader4Line className="animate-spin" size={16} /> : <RiAddLine size={16} />}
-              Upload image
-            </button>
+            ))}
+
+            {category.items.length === 0 ? (
+              <div className="col-span-full flex min-h-[240px] items-center justify-center rounded-[20px] border border-dashed border-[var(--color-rule-2)] bg-[var(--color-paper)] p-6 text-center text-sm text-[var(--color-muted)]">
+                No photographs in {category.category} yet. Upload one on the left to begin.
+              </div>
+            ) : null}
           </div>
-        </form>
-
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {category.items.map((image) => (
-            <ImageCard
-              key={image.id}
-              image={image}
-              form={imageEditForms[image.id] || defaultEditForm(image)}
-              subcategories={category.subcategories}
-              busy={busy}
-              onChange={onImageEditFormChange}
-              onSave={onImageSave}
-              onDelete={onImageDelete}
-              badge={image.featured ? "Featured" : null}
-            />
-          ))}
-
-          {category.items.length === 0 ? (
-            <div className="flex min-h-[220px] items-center justify-center rounded-[24px] border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-500">
-              No images in this category yet.
-            </div>
-          ) : null}
         </div>
-      </div>
       ) : null}
     </section>
   )
@@ -711,170 +813,134 @@ function FeaturedEditor({
   featuredForm,
   imageEditForms,
   onFeaturedFormChange,
+  onFeaturedFileSelect,
   onFeaturedImageCreate,
   onImageEditFormChange,
   onImageSave,
   onImageUnfeature,
   onImageDelete,
+  onSendImage,
   busy,
 }) {
   return (
-    <section className="space-y-6">
-      <div className="rounded-[28px] border border-stone-200 bg-white/90 p-6 shadow-[0_24px_80px_rgba(28,25,23,0.08)]">
-        <div className="mb-6 flex flex-col gap-3 border-b border-stone-200 pb-5 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-stone-400">
-              Featured uploads
-            </p>
-            <h2 className="mt-2 text-3xl font-semibold tracking-[-0.03em] text-stone-900">
-              Upload images directly into the featured rail.
-            </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-7 text-stone-500">
-              Images added here are used only in the homepage hero.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-4 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-stone-500">
-            <RiStarFill size={14} />
-            {featuredImages.length} featured image{featuredImages.length === 1 ? "" : "s"}
-          </span>
+    <section className="rounded-[24px] border border-[var(--color-rule)] bg-[var(--color-surface)] p-6 shadow-[0_8px_30px_oklch(20%_0.01_60/0.04)]">
+      <div className="mb-6 flex flex-col gap-3 border-b border-[var(--color-rule)] pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="font-outlier text-xs uppercase tracking-[0.16em] text-[var(--color-muted)]">
+            Homepage Showcase
+          </p>
+          <h2 className="font-display mt-1 text-3xl font-semibold text-[var(--color-ink)]">
+            Featured Hero Photographs
+          </h2>
+          <p className="mt-1.5 max-w-2xl text-sm text-[var(--color-neutral)]">
+            Frames marked featured or uploaded here appear in the opening spread of the main portfolio.
+          </p>
         </div>
+        <span className="font-outlier inline-flex items-center gap-2 rounded-full border border-[var(--color-rule)] bg-[var(--color-paper)] px-4 py-2 text-xs text-[var(--color-ink-2)]">
+          <RiStarFill size={14} className="text-[var(--color-accent)]" />
+          {featuredImages.length} featured frame{featuredImages.length === 1 ? "" : "s"}
+        </span>
+      </div>
 
-        <form onSubmit={onFeaturedImageCreate} className="grid gap-6 lg:grid-cols-[380px_1fr]">
-          <div className="rounded-[24px] border border-stone-200 bg-stone-50 p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-semibold text-stone-900">Add featured image</h3>
-                <p className="text-sm text-stone-500">
-                  Pick the destination first, then upload the image.
-                </p>
-              </div>
-              <RiUploadCloud2Line className="text-stone-400" size={22} />
+      <div className="grid gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <UploadDropForm
+          form={featuredForm}
+          busy={busy}
+          onFieldChange={onFeaturedFormChange}
+          onFileSelect={onFeaturedFileSelect}
+          onSubmit={onFeaturedImageCreate}
+          submitLabel="Upload Hero Image"
+          submitAndSendLabel="Upload & Send to 6 Places"
+          headerSlot={
+            <div className="mb-4">
+              <h3 className="font-display text-2xl font-semibold text-[var(--color-ink)]">
+                Add Hero Photograph
+              </h3>
+              <p className="text-xs text-[var(--color-muted)]">
+                Auto-extracts camera EXIF. Can be sent to all 6 channels immediately.
+              </p>
             </div>
+          }
+          destinationSlot={
+            <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-surface)] px-3.5 py-2.5 text-xs text-[var(--color-ink-2)]">
+              Destination: <span className="font-medium">Homepage Hero Showcase</span>
+            </div>
+          }
+        />
 
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-stone-200 bg-white px-4 py-3 text-sm text-stone-600">
-                This featured image will appear only in the homepage hero.
-              </div>
-
-              <input
-                required
-                type="text"
-                value={featuredForm.title}
-                onChange={(event) => onFeaturedFormChange("title", event.target.value)}
-                placeholder="Image title"
-                className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-              />
-              <input
-                type="text"
-                value={featuredForm.alt}
-                onChange={(event) => onFeaturedFormChange("alt", event.target.value)}
-                placeholder="Alt text"
-                className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-              />
-              <textarea
-                value={featuredForm.description}
-                onChange={(event) => onFeaturedFormChange("description", event.target.value)}
-                placeholder="Description"
-                rows={4}
-                className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-              />
-              <label className="block">
-                <span className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-stone-400">
-                  <RiPriceTag3Line size={14} />
-                  Tags
-                </span>
-                <input
-                  type="text"
-                  value={featuredForm.tags}
-                  onChange={(event) => onFeaturedFormChange("tags", event.target.value)}
-                  placeholder="Tags, e.g. #Food, #Bread"
-                  className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-                />
-              </label>
-              <input
-                type="text"
-                value={featuredForm.aspectRatio}
-                onChange={(event) => onFeaturedFormChange("aspectRatio", event.target.value)}
-                placeholder="Aspect ratio (e.g. 4/5)"
-                className="w-full rounded-2xl border border-stone-300 bg-white px-4 py-3 text-sm outline-none transition focus:border-stone-900"
-              />
-              <label className="block rounded-2xl border border-dashed border-stone-300 bg-white px-4 py-4 text-sm text-stone-500">
-                <span className="mb-2 block font-medium text-stone-700">
-                  Choose file
-                </span>
-                <input
-                  required
-                  type="file"
-                  accept="image/*"
-                  onChange={(event) => onFeaturedFormChange("file", event.target.files?.[0] || null)}
-                  className="block w-full text-sm text-stone-500"
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          {featuredImages.map((image) => (
+            <ImageCard
+              key={image.id}
+              image={image}
+              form={imageEditForms[image.id] || defaultEditForm(image)}
+              subcategories={[]}
+              busy={busy}
+              onChange={onImageEditFormChange}
+              onSave={onImageSave}
+              onDelete={onImageDelete}
+              onSend={onSendImage}
+              badge={
+                image.heroOnly
+                  ? "Hero only"
+                  : image.subcategorySlug
+                    ? `/${image.categorySlug}/${image.subcategorySlug}`
+                    : image.categorySlug
+                      ? `/${image.categorySlug}`
+                      : "Featured"
+              }
+              action={
+                <button
+                  type="button"
+                  onClick={() => onImageUnfeature(image)}
                   disabled={busy}
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-3 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:bg-stone-400"
-              >
-                {busy ? <RiLoader4Line className="animate-spin" size={16} /> : <RiStarFill size={16} />}
-                Upload featured image
-              </button>
+                  className="inline-flex items-center gap-1 rounded-full bg-[oklch(15%_0.01_60/0.78)] px-3 py-1.5 text-[11px] font-medium text-[var(--color-paper)] backdrop-blur-xs hover:bg-[oklch(15%_0.01_60/0.92)] disabled:opacity-50"
+                >
+                  <RiStarFill size={13} />
+                  {image.heroOnly ? "Remove hero" : "Unfeature"}
+                </button>
+              }
+            />
+          ))}
+
+          {featuredImages.length === 0 ? (
+            <div className="col-span-full flex min-h-[260px] items-center justify-center rounded-[20px] border border-dashed border-[var(--color-rule-2)] bg-[var(--color-paper)] p-6 text-center text-sm text-[var(--color-muted)]">
+              No featured images yet.
             </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {featuredImages.map((image) => (
-              <ImageCard
-                key={image.id}
-                image={image}
-                form={imageEditForms[image.id] || defaultEditForm(image)}
-                subcategories={[]}
-                busy={busy}
-                onChange={onImageEditFormChange}
-                onSave={onImageSave}
-                onDelete={onImageDelete}
-                badge={image.heroOnly ? "Hero only" : image.subcategorySlug ? `/${image.categorySlug}/${image.subcategorySlug}` : image.categorySlug ? `/${image.categorySlug}` : "Featured"}
-                action={
-                  <button
-                    type="button"
-                    onClick={() => onImageUnfeature(image)}
-                    disabled={busy}
-                    className="inline-flex items-center gap-1 rounded-full bg-black/60 px-3 py-1.5 text-xs font-medium uppercase tracking-[0.14em] text-white backdrop-blur transition hover:bg-black/75 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <RiStarFill size={14} />
-                    {image.heroOnly ? "Remove from hero" : "Remove featured"}
-                  </button>
-                }
-              />
-            ))}
-
-            {featuredImages.length === 0 ? (
-              <div className="flex min-h-[280px] items-center justify-center rounded-[24px] border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-500 md:col-span-2 xl:col-span-3">
-                No featured images yet.
-              </div>
-            ) : null}
-          </div>
-        </form>
+          ) : null}
+        </div>
       </div>
     </section>
   )
 }
 
 export default function AdminSite() {
-  const [portfolio, setPortfolio] = useState({ images: [] })
+  const [portfolio, setPortfolio] = useState({ images: [], featuredImages: [] })
+  const [distributions, setDistributions] = useState([])
+  const [connectionStatus, setConnectionStatus] = useState(null)
+
   const [activeTab, setActiveTab] = useState("categories")
   const [newCategory, setNewCategory] = useState("")
   const [status, setStatus] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
+  const [queueLoading, setQueueLoading] = useState(false)
   const [busyKey, setBusyKey] = useState("")
+
   const [imageForms, setImageForms] = useState({})
-  const [featuredForm, setFeaturedForm] = useState(defaultFeaturedForm())
+  const [featuredForm, setFeaturedForm] = useState(defaultImageForm())
   const [imageEditForms, setImageEditForms] = useState({})
   const [confirmAction, setConfirmAction] = useState(null)
+  const [sendTargetImage, setSendTargetImage] = useState(null)
 
   const categories = portfolio.images || []
   const featuredImages = portfolio.featuredImages || []
+
+  const scheduledCount = distributions.reduce(
+    (sum, job) =>
+      sum + (job.destinations || []).filter((dest) => dest.status === "scheduled").length,
+    0,
+  )
 
   const loadPortfolio = async () => {
     setLoading(true)
@@ -892,14 +958,15 @@ export default function AdminSite() {
         }
         return next
       })
-      setFeaturedForm((current) => ({
-        ...defaultFeaturedForm(),
-        ...current,
-      }))
       setImageEditForms(() => {
         const next = {}
         for (const category of data.images || []) {
           for (const image of category.items || []) {
+            next[image.id] = defaultEditForm(image)
+          }
+        }
+        for (const image of data.featuredImages || []) {
+          if (!next[image.id]) {
             next[image.id] = defaultEditForm(image)
           }
         }
@@ -912,8 +979,33 @@ export default function AdminSite() {
     }
   }
 
+  const loadDistributions = async () => {
+    setQueueLoading(true)
+    try {
+      const response = await fetch("/api/distributions")
+      const data = await parseApiResponse(response)
+      setDistributions(data.distributions || [])
+    } catch {
+      // Non-fatal if DB not yet configured
+    } finally {
+      setQueueLoading(false)
+    }
+  }
+
+  const loadConnections = async () => {
+    try {
+      const response = await fetch("/api/connections")
+      const data = await parseApiResponse(response)
+      setConnectionStatus(data)
+    } catch {
+      // Non-fatal
+    }
+  }
+
   useEffect(() => {
     loadPortfolio()
+    loadDistributions()
+    loadConnections()
   }, [])
 
   const updateImageForm = (categoryId, field, value) => {
@@ -943,6 +1035,107 @@ export default function AdminSite() {
     }))
   }
 
+  const handleCategoryFileSelect = async (categoryId, file) => {
+    const prevPreview = imageForms[categoryId]?.previewUrl
+    if (prevPreview) {
+      URL.revokeObjectURL(prevPreview)
+    }
+
+    if (!file) {
+      setImageForms((current) => ({
+        ...current,
+        [categoryId]: {
+          ...(current[categoryId] || defaultImageForm()),
+          file: null,
+          previewUrl: "",
+          exif: null,
+          camera: "",
+          analyzingExif: false,
+        },
+      }))
+      return
+    }
+
+    const previewUrl = URL.createObjectURL(file)
+    const fallbackTitle = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]+/g, " ")
+
+    setImageForms((current) => ({
+      ...current,
+      [categoryId]: {
+        ...(current[categoryId] || defaultImageForm()),
+        file,
+        previewUrl,
+        title: current[categoryId]?.title || fallbackTitle,
+        analyzingExif: true,
+      },
+    }))
+
+    const metadata = await extractImageMetadata(file)
+
+    setImageForms((current) => {
+      const existing = current[categoryId] || defaultImageForm()
+      return {
+        ...current,
+        [categoryId]: {
+          ...existing,
+          aspectRatio: metadata.aspectRatio || existing.aspectRatio,
+          camera: metadata.camera || existing.camera,
+          exif: metadata.exif,
+          title: metadata.embeddedTitle && !existing.title ? metadata.embeddedTitle : existing.title,
+          description: existing.description || metadata.embeddedDescription || "",
+          tags:
+            existing.tags ||
+            (metadata.embeddedTags?.length ? metadata.embeddedTags.join(", ") : ""),
+          analyzingExif: false,
+        },
+      }
+    })
+  }
+
+  const handleFeaturedFileSelect = async (file) => {
+    if (featuredForm.previewUrl) {
+      URL.revokeObjectURL(featuredForm.previewUrl)
+    }
+
+    if (!file) {
+      setFeaturedForm((current) => ({
+        ...current,
+        file: null,
+        previewUrl: "",
+        exif: null,
+        camera: "",
+        analyzingExif: false,
+      }))
+      return
+    }
+
+    const previewUrl = URL.createObjectURL(file)
+    const fallbackTitle = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]+/g, " ")
+
+    setFeaturedForm((current) => ({
+      ...current,
+      file,
+      previewUrl,
+      title: current.title || fallbackTitle,
+      analyzingExif: true,
+    }))
+
+    const metadata = await extractImageMetadata(file)
+
+    setFeaturedForm((current) => ({
+      ...current,
+      aspectRatio: metadata.aspectRatio || current.aspectRatio,
+      camera: metadata.camera || current.camera,
+      exif: metadata.exif,
+      title: metadata.embeddedTitle && !current.title ? metadata.embeddedTitle : current.title,
+      description: current.description || metadata.embeddedDescription || "",
+      tags:
+        current.tags ||
+        (metadata.embeddedTags?.length ? metadata.embeddedTags.join(", ") : ""),
+      analyzingExif: false,
+    }))
+  }
+
   const withBusy = async (key, task) => {
     setBusyKey(key)
     setError("")
@@ -957,12 +1150,23 @@ export default function AdminSite() {
     }
   }
 
-  const uploadImage = async ({ categoryId, form, reset, featured, heroOnly = false }) => {
+  const uploadImage = async ({
+    categoryId,
+    categorySlug = "",
+    form,
+    reset,
+    featured,
+    heroOnly = false,
+    openSendAfter = false,
+  }) => {
     if (!form.file) {
-      throw new Error("Choose an image file first")
+      throw new Error("Choose a photograph file first.")
+    }
+    if (!String(form.title || "").trim()) {
+      throw new Error("Enter a photograph title before uploading.")
     }
 
-    const aspectRatio = form.aspectRatio?.trim() || (await getImageAspectRatio(form.file))
+    const aspectRatio = form.aspectRatio?.trim() || "4/5"
 
     const signResponse = await fetch("/api/uploads/sign", {
       method: "POST",
@@ -985,7 +1189,7 @@ export default function AdminSite() {
     })
 
     if (!uploadResponse.ok) {
-      throw new Error("Upload to S3 failed")
+      throw new Error("Upload to S3 failed.")
     }
 
     const createResponse = await fetch("/api/images", {
@@ -1001,15 +1205,29 @@ export default function AdminSite() {
         aspectRatio,
         featured,
         heroOnly,
+        camera: form.camera,
+        exif: form.exif,
         src: signData.publicUrl,
         s3Key: signData.key,
       }),
     })
     const createData = await parseApiResponse(createResponse)
 
+    if (form.previewUrl) {
+      URL.revokeObjectURL(form.previewUrl)
+    }
     reset()
-    setStatus(`Uploaded ${createData.title}.`)
+    setStatus(
+      `Uploaded ${createData.title}${createData.camera ? ` (${createData.camera})` : ""}.`,
+    )
     await loadPortfolio()
+
+    if (openSendAfter) {
+      setSendTargetImage({
+        ...createData,
+        categorySlug,
+      })
+    }
   }
 
   const createCategory = async (event) => {
@@ -1024,7 +1242,7 @@ export default function AdminSite() {
       const data = await parseApiResponse(response)
 
       setNewCategory("")
-      setStatus(`Created ${data.category}.`)
+      setStatus(`Created category ${data.category}.`)
       await loadPortfolio()
     })
   }
@@ -1059,7 +1277,7 @@ export default function AdminSite() {
         })
 
         if (!uploadResponse.ok) {
-          throw new Error("Upload to S3 failed")
+          throw new Error("Upload to S3 failed.")
         }
 
         nextIconSrc = signData.publicUrl
@@ -1105,16 +1323,19 @@ export default function AdminSite() {
     })
   }
 
-  const createImage = async (event, categoryId) => {
+  const createImage = async (event, categoryId, openSendAfter = false) => {
     event.preventDefault()
 
     await withBusy(`upload-${categoryId}`, async () => {
       const form = imageForms[categoryId] || defaultImageForm()
+      const categoryObj = categories.find((cat) => cat.id === categoryId)
 
       await uploadImage({
         categoryId,
+        categorySlug: categoryObj?.slug || "",
         form,
         featured: false,
+        openSendAfter,
         reset: () => {
           setImageForms((current) => ({
             ...current,
@@ -1125,7 +1346,7 @@ export default function AdminSite() {
     })
   }
 
-  const createFeaturedImage = async (event) => {
+  const createFeaturedImage = async (event, openSendAfter = false) => {
     event.preventDefault()
 
     await withBusy("upload-featured", async () => {
@@ -1134,8 +1355,9 @@ export default function AdminSite() {
         form: featuredForm,
         featured: true,
         heroOnly: true,
+        openSendAfter,
         reset: () => {
-          setFeaturedForm(defaultFeaturedForm())
+          setFeaturedForm(defaultImageForm())
         },
       })
     })
@@ -1191,7 +1413,7 @@ export default function AdminSite() {
   const requestImageDelete = (imageId) => {
     setConfirmAction({
       key: `delete-image-${imageId}`,
-      title: "Delete this image?",
+      title: "Delete this photograph?",
       message: "This will remove the image record and delete the S3 object.",
       run: async () => {
         await withBusy(`delete-image-${imageId}`, async () => {
@@ -1200,11 +1422,56 @@ export default function AdminSite() {
           })
           await parseApiResponse(response)
 
-          setStatus("Image deleted.")
+          setStatus("Photograph deleted.")
           setConfirmAction(null)
           await loadPortfolio()
         })
       },
+    })
+  }
+
+  const handleProcessDueQueue = async () => {
+    await withBusy("process-queue", async () => {
+      const response = await fetch("/api/distributions/process", { method: "POST" })
+      const data = await parseApiResponse(response)
+      setDistributions(data.distributions || [])
+      setStatus(`Processed ${data.processedCount || 0} scheduled destination(s).`)
+      await loadPortfolio()
+    })
+  }
+
+  const handleChannelAction = async (jobId, channel, action, extra = {}) => {
+    await withBusy(`channel-${jobId}-${channel}`, async () => {
+      const response = await fetch(`/api/distributions/${jobId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel, action, ...extra }),
+      })
+      await parseApiResponse(response)
+      setStatus(`Updated ${channel} dispatch.`)
+      await Promise.all([loadDistributions(), loadPortfolio()])
+    })
+  }
+
+  const handleDeleteJob = async (jobId) => {
+    await withBusy(`delete-job-${jobId}`, async () => {
+      const response = await fetch(`/api/distributions/${jobId}`, { method: "DELETE" })
+      await parseApiResponse(response)
+      setStatus("Distribution record removed.")
+      await loadDistributions()
+    })
+  }
+
+  const handleSaveConnections = async (payload) => {
+    await withBusy("save-connections", async () => {
+      const response = await fetch("/api/connections", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      const data = await parseApiResponse(response)
+      setConnectionStatus(data)
+      setStatus("Channel connection settings saved.")
     })
   }
 
@@ -1217,112 +1484,175 @@ export default function AdminSite() {
   return (
     <>
       <Head>
-        <title>Photo Portfolio Admin</title>
+        <title>Studio Admin — Arman Gaboyan</title>
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
 
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top,#f8f4ee,white_45%,#f2efe9)] px-5 py-8 text-stone-900 sm:px-8 lg:px-10">
-        <div className="mx-auto max-w-7xl">
-          <header className="mb-8 rounded-[32px] border border-stone-200 bg-white/85 p-6 shadow-[0_30px_120px_rgba(28,25,23,0.08)] backdrop-blur">
-            <p className="text-xs font-semibold uppercase tracking-[0.28em] text-stone-400">
-              Separate admin app
-            </p>
-            <h1 className="mt-3 text-4xl font-semibold tracking-[-0.04em] text-stone-900 sm:text-5xl">
-              Categories, uploads, cleanup.
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm leading-7 text-stone-500">
-              This is a separate Next.js app intended for a different domain.
-              It writes category data to MongoDB and uploads image files to S3.
-            </p>
+      <div className="min-h-screen bg-[var(--color-paper)] px-4 py-7 text-[var(--color-ink)] sm:px-8 lg:px-12">
+        <div className="mx-auto max-w-7xl space-y-6">
+          {/* Masthead */}
+          <header className="flex flex-col gap-5 rounded-[24px] border border-[var(--color-rule)] bg-[var(--color-surface)] p-6 shadow-[0_8px_30px_oklch(20%_0.01_60/0.04)] lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <p className="font-outlier text-xs uppercase tracking-[0.16em] text-[var(--color-muted)]">
+                Arman Gaboyan · Studio Control Room
+              </p>
+              <h1 className="font-display mt-2 text-[clamp(2rem,4vw,3.25rem)] font-semibold leading-tight text-[var(--color-ink)]">
+                Catalog, Camera EXIF &amp; 6-Place Publishing
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--color-neutral)]">
+                Upload photographs to S3 with automatic camera detection, then send or schedule
+                across your Main Website, Pinterest, Facebook, Instagram, Shutterstock, and Adobe Stock.
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-3 lg:flex-nowrap">
+              <div className="font-outlier whitespace-nowrap rounded-2xl border border-[var(--color-rule)] bg-[var(--color-paper)] px-4 py-2.5 text-xs text-[var(--color-ink-2)]">
+                {categories.length} series ·{" "}
+                {categories.reduce((sum, cat) => sum + (cat.items?.length || 0), 0)} frames ·{" "}
+                {scheduledCount} scheduled
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  loadPortfolio()
+                  loadDistributions()
+                  loadConnections()
+                }}
+                className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--color-rule-2)] bg-[var(--color-paper)] px-4 py-2 text-sm font-medium text-[var(--color-ink)] hover:border-[var(--color-ink)]"
+              >
+                <RiRefreshLine size={15} />
+                Refresh
+              </button>
+            </div>
           </header>
 
-          <div className="mb-6 flex flex-col gap-4 rounded-[28px] border border-stone-200 bg-white/80 p-5 shadow-[0_24px_80px_rgba(28,25,23,0.06)] sm:flex-row sm:items-center sm:justify-between">
-            <form onSubmit={createCategory} className="flex flex-1 flex-col gap-3 sm:flex-row">
-              <input
-                value={newCategory}
-                onChange={(event) => setNewCategory(event.target.value)}
-                placeholder="Add category"
-                className="flex-1 rounded-full border border-stone-300 bg-stone-50 px-4 py-3 text-sm text-stone-900 outline-none transition focus:border-stone-900"
-              />
+          {/* Navigation Tabs & Quick Add Category */}
+          <div className="flex flex-col gap-4 rounded-[24px] border border-[var(--color-rule)] bg-[var(--color-surface)] p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+            <nav aria-label="Admin sections" className="flex flex-wrap gap-2">
               <button
-                type="submit"
-                disabled={busyKey === "create-category"}
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-5 py-3 text-sm font-medium text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:bg-stone-400"
+                type="button"
+                onClick={() => setActiveTab("categories")}
+                className={`min-h-[42px] rounded-full px-5 py-2 text-sm font-medium transition-colors ${
+                  activeTab === "categories"
+                    ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                    : "border border-[var(--color-rule)] bg-[var(--color-paper)] text-[var(--color-ink-2)] hover:border-[var(--color-ink)]"
+                }`}
               >
-                {busyKey === "create-category" ? (
-                  <RiLoader4Line className="animate-spin" size={16} />
-                ) : (
-                  <RiAddLine size={16} />
-                )}
-                Add category
+                Series &amp; Uploads
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={() => setActiveTab("featured")}
+                className={`inline-flex min-h-[42px] items-center gap-2 rounded-full px-5 py-2 text-sm font-medium transition-colors ${
+                  activeTab === "featured"
+                    ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                    : "border border-[var(--color-rule)] bg-[var(--color-paper)] text-[var(--color-ink-2)] hover:border-[var(--color-ink)]"
+                }`}
+              >
+                <RiStarFill size={14} />
+                Featured Hero
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("queue")}
+                className={`inline-flex min-h-[42px] items-center gap-2 rounded-full px-5 py-2 text-sm font-medium transition-colors ${
+                  activeTab === "queue"
+                    ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                    : "border border-[var(--color-rule)] bg-[var(--color-paper)] text-[var(--color-ink-2)] hover:border-[var(--color-ink)]"
+                }`}
+              >
+                <RiCalendarScheduleLine size={15} />
+                <span>Send &amp; Schedule Queue</span>
+                {scheduledCount > 0 ? (
+                  <span className="font-outlier rounded-full bg-[var(--color-accent)] px-2 py-0.5 text-[11px] text-[var(--color-accent-ink)]">
+                    {scheduledCount}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("connections")}
+                className={`inline-flex min-h-[42px] items-center gap-2 rounded-full px-5 py-2 text-sm font-medium transition-colors ${
+                  activeTab === "connections"
+                    ? "bg-[var(--color-ink)] text-[var(--color-paper)]"
+                    : "border border-[var(--color-rule)] bg-[var(--color-paper)] text-[var(--color-ink-2)] hover:border-[var(--color-ink)]"
+                }`}
+              >
+                <RiLinkM size={15} />
+                Connections
+              </button>
+            </nav>
 
-            <button
-              type="button"
-              onClick={loadPortfolio}
-              className="rounded-full border border-stone-300 px-5 py-3 text-sm font-medium text-stone-700 transition hover:border-stone-900 hover:text-stone-900"
-            >
-              Refresh
-            </button>
-          </div>
-
-          <div className="mb-6 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => setActiveTab("categories")}
-              className={`rounded-full px-5 py-2.5 text-sm font-medium transition ${
-                activeTab === "categories"
-                  ? "bg-stone-900 text-white"
-                  : "border border-stone-300 bg-white/80 text-stone-700 hover:border-stone-900 hover:text-stone-900"
-              }`}
-            >
-              Categories
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("featured")}
-              className={`inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition ${
-                activeTab === "featured"
-                  ? "bg-stone-900 text-white"
-                  : "border border-stone-300 bg-white/80 text-stone-700 hover:border-stone-900 hover:text-stone-900"
-              }`}
-            >
-              <RiStarFill size={14} />
-              Featured
-            </button>
+            {activeTab === "categories" ? (
+              <form onSubmit={createCategory} className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  value={newCategory}
+                  onChange={(event) => setNewCategory(event.target.value)}
+                  placeholder="New series name"
+                  className="min-h-[42px] rounded-full border border-[var(--color-rule-2)] bg-[var(--color-paper)] px-4 text-sm text-[var(--color-ink)]"
+                />
+                <button
+                  type="submit"
+                  disabled={busyKey === "create-category"}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-[var(--color-ink)] px-5 py-2 text-sm font-medium text-[var(--color-paper)] hover:bg-[var(--color-accent)] disabled:opacity-50"
+                >
+                  {busyKey === "create-category" ? (
+                    <RiLoader4Line className="animate-spin" size={15} />
+                  ) : (
+                    <RiAddLine size={15} />
+                  )}
+                  Add Series
+                </button>
+              </form>
+            ) : null}
           </div>
 
           {status ? (
-            <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+            <div className="rounded-2xl border border-[oklch(75%_0.09_145)] bg-[oklch(94%_0.03_145)] px-4 py-3 text-sm text-[oklch(32%_0.10_145)]">
               {status}
             </div>
           ) : null}
 
           {error ? (
-            <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <div className="rounded-2xl border border-[oklch(72%_0.13_25)] bg-[oklch(95%_0.03_25)] px-4 py-3 text-sm text-[oklch(42%_0.16_25)]">
               {error}
             </div>
           ) : null}
 
           {loading ? (
-            <div className="flex min-h-[300px] items-center justify-center rounded-[28px] border border-stone-200 bg-white/80 text-stone-500 shadow-[0_24px_80px_rgba(28,25,23,0.06)]">
-              <div className="inline-flex items-center gap-2">
-                <RiLoader4Line className="animate-spin" size={18} />
-                Loading portfolio
-              </div>
+            <div className="flex min-h-[280px] items-center justify-center rounded-[24px] border border-[var(--color-rule)] bg-[var(--color-surface)] text-sm text-[var(--color-muted)]">
+              <RiLoader4Line className="mr-2 animate-spin" size={18} />
+              Loading studio portfolio…
             </div>
+          ) : activeTab === "queue" ? (
+            <DistributionQueue
+              distributions={distributions}
+              loading={queueLoading}
+              onRefresh={loadDistributions}
+              onProcessDue={handleProcessDueQueue}
+              onChannelAction={handleChannelAction}
+              onDeleteJob={handleDeleteJob}
+              busyKey={busyKey}
+            />
+          ) : activeTab === "connections" ? (
+            <ConnectionsPanel
+              connectionStatus={connectionStatus}
+              onSave={handleSaveConnections}
+              busy={busyKey === "save-connections"}
+            />
           ) : activeTab === "featured" ? (
             <FeaturedEditor
               featuredImages={featuredImages}
               featuredForm={featuredForm}
               imageEditForms={imageEditForms}
               onFeaturedFormChange={updateFeaturedForm}
+              onFeaturedFileSelect={handleFeaturedFileSelect}
               onFeaturedImageCreate={createFeaturedImage}
               onImageEditFormChange={updateImageEditForm}
               onImageSave={saveImage}
               onImageUnfeature={removeFeatured}
               onImageDelete={requestImageDelete}
+              onSendImage={(img) => setSendTargetImage(img)}
               busy={
                 busyKey === "upload-featured" ||
                 busyKey.startsWith("feature-image-") ||
@@ -1339,12 +1669,20 @@ export default function AdminSite() {
                   imageForm={imageForms[category.id] || defaultImageForm()}
                   imageEditForms={imageEditForms}
                   onImageFormChange={updateImageForm}
+                  onFileSelect={handleCategoryFileSelect}
                   onImageEditFormChange={updateImageEditForm}
                   onCategorySave={saveCategory}
                   onCategoryDelete={requestCategoryDelete}
                   onImageCreate={createImage}
                   onImageSave={saveImage}
                   onImageDelete={requestImageDelete}
+                  onSendImage={(img) =>
+                    setSendTargetImage({
+                      ...img,
+                      categoryId: img.categoryId || category.id,
+                      categorySlug: category.slug,
+                    })
+                  }
                   busy={
                     busyKey.startsWith("upload-") ||
                     busyKey.includes(category.id) ||
@@ -1356,6 +1694,16 @@ export default function AdminSite() {
           )}
         </div>
       </div>
+
+      <SendStudioModal
+        image={sendTargetImage}
+        categories={categories}
+        connectionStatus={connectionStatus}
+        onClose={() => setSendTargetImage(null)}
+        onDispatched={async () => {
+          await Promise.all([loadDistributions(), loadPortfolio()])
+        }}
+      />
 
       <ConfirmModal
         action={confirmAction}
